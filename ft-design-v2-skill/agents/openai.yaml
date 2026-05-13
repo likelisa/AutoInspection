@@ -1,0 +1,7 @@
+interface:
+  display_name: "FTDesignV2"
+  short_description: "FT personal finance terminal light-mode design spec"
+  default_prompt: "Use $ft-design-v2 to implement or review a finance terminal UI against the FT design tokens and layout rules."
+
+policy:
+  allow_implicit_invocation: true
