@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactECharts from "echarts-for-react";
+import brandMark from "./assets/brand-mark.svg";
 
 const navItems = [
   { key: "task-center", label: "巡检任务中心" },
@@ -78,6 +79,10 @@ const templates = {
 const initialForm = { ...templates.algo.form };
 
 const primaryModuleOptions = ["基础交易", "智能交易", "交易助手", "绩效分析"];
+const chartTextStyle = { color: "rgba(0, 0, 0, 0.6)", fontFamily: "PingFang SC, Roboto, Microsoft YaHei, sans-serif" };
+const chartAxisLine = { lineStyle: { color: "#DCDDE1" } };
+const chartSplitLine = { lineStyle: { color: "#E7E8EB" } };
+const chartPalette = ["#247CFF", "#F53F3F", "#00B42A", "#FF7D00", "#4B99FF", "#AFF0B5"];
 
 const secondaryModuleMap = {
   基础交易: ["普通委托", "两融交易", "期货交易", "新股申购"],
@@ -367,6 +372,12 @@ const dashboardStatusOptions = ["运行成功", "运行中", "运行失败", "�
 const dashboardPriorityOptions = ["P0", "P1", "P2"];
 const dashboardDateRangeOptions = ["全部", "近7天", "近30天"];
 const priorityRank = { P0: 0, P1: 1, P2: 2 };
+const llmConfig = {
+  baseUrl: (import.meta.env.VITE_LLM_BASE_URL || "").trim().replace(/\/$/, ""),
+  apiKey: (import.meta.env.VITE_LLM_API_KEY || "").trim(),
+  model: (import.meta.env.VITE_LLM_MODEL || "").trim(),
+  enabled: Boolean(import.meta.env.VITE_LLM_BASE_URL && import.meta.env.VITE_LLM_API_KEY && import.meta.env.VITE_LLM_MODEL)
+};
 const engineStatusLabelMap = {
   IDLE: "尚未启动",
   QUEUED: "队列中",
@@ -538,6 +549,101 @@ function parsePrompt(text) {
   };
 }
 
+function extractJsonObject(text) {
+  const fencedMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  const candidate = fencedMatch ? fencedMatch[1] : text;
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  if (start === -1 || end === -1 || end <= start) {
+    throw new Error("LLM 未返回可解析的 JSON 对象");
+  }
+  return JSON.parse(candidate.slice(start, end + 1));
+}
+
+function normalizeLlmTaskResult(raw, promptText) {
+  const fallback = parsePrompt(promptText);
+  const form = {
+    ...fallback.form,
+    ...(raw?.form && typeof raw.form === "object" ? raw.form : raw)
+  };
+
+  const analysis = {
+    intent: typeof raw?.analysis?.intent === "string" && raw.analysis.intent.trim() ? raw.analysis.intent.trim() : "巡检任务创建",
+    confidence: String(raw?.analysis?.confidence || "0.95"),
+    entities: Array.isArray(raw?.analysis?.entities) && raw.analysis.entities.length
+      ? raw.analysis.entities.map((item) => String(item))
+      : [
+          `频率: ${form.frequency}`,
+          `动作: ${form.action}`,
+          `对象: ${form.target}`,
+          `规则: ${form.rule}`,
+          `通知: ${form.notify}`
+        ]
+  };
+
+  form.priority = form.priority === "P1" ? "P1" : "P0";
+  return { form, analysis };
+}
+
+async function requestLlmTaskParse(promptText) {
+  const response = await fetch(`${llmConfig.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${llmConfig.apiKey}`
+    },
+    body: JSON.stringify({
+      model: llmConfig.model,
+      temperature: 0.2,
+      messages: [
+        {
+          role: "system",
+          content: [
+            "你是自动化测试任务解析助手。",
+            "把用户输入的自然语言巡检需求解析成 JSON。",
+            "只返回一个 JSON 对象，不要输出解释、不要输出 markdown。",
+            "JSON 结构必须为：",
+            "{",
+            '  "form": {',
+            '    "name": "任务名称",',
+            '    "frequency": "执行频率",',
+            '    "target": "执行对象",',
+            '    "action": "执行动作",',
+            '    "rule": "校验规则",',
+            '    "failure": "失败条件",',
+            '    "notify": "通知方式",',
+            '    "priority": "P0 或 P1"',
+            "  },",
+            '  "analysis": {',
+            '    "intent": "巡检任务创建",',
+            '    "confidence": "0到1之间的小数",',
+            '    "entities": ["频率: ...", "动作: ...", "对象: ..."]',
+            "  }",
+            "}",
+            "如果用户信息不完整，请结合常见巡检任务场景补全合理默认值。"
+          ].join("\n")
+        },
+        {
+          role: "user",
+          content: promptText
+        }
+      ]
+    })
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new Error(`LLM 请求失败: ${response.status} ${errorText}`.slice(0, 400));
+  }
+
+  const data = await response.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || !content.trim()) {
+    throw new Error("LLM 返回内容为空");
+  }
+  return normalizeLlmTaskResult(extractJsonObject(content), promptText);
+}
+
 function App() {
   const [activeTab, setActiveTab] = useState("task-center");
   const [prompt, setPrompt] = useState(templates.algo.prompt);
@@ -572,7 +678,7 @@ function App() {
   const [alertChannelFilter, setAlertChannelFilter] = useState("全部");
   const [alertSourceFilter, setAlertSourceFilter] = useState("全部");
   const [alertStatusById, setAlertStatusById] = useState({});
-  const [banner, setBanner] = useState("已接入 React 状态驱动，当前可演示模板回填、解析、创建任务、筛选与详情弹窗。");
+  const [banner, setBanner] = useState("");
   const [selectedTaskId, setSelectedTaskId] = useState(initialTasks[0]?.id || null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
   const [engineRunsByTask, setEngineRunsByTask] = useState({});
@@ -582,6 +688,7 @@ function App() {
   const [engineSelectedIds, setEngineSelectedIds] = useState(initialTasks[0]?.id ? [initialTasks[0].id] : []);
   const [engineExpandedTaskId, setEngineExpandedTaskId] = useState(initialTasks[0]?.id || null);
   const [llmResult, setLlmResult] = useState(parsePrompt(templates.algo.prompt).analysis);
+  const [llmRuntimeStatus, setLlmRuntimeStatus] = useState(llmConfig.enabled ? "已配置 LLM 测试接口" : "未配置 LLM，当前使用本地解析回退");
   const [isParsing, setIsParsing] = useState(false);
   const stopFlagsRef = useRef({});
 
@@ -781,12 +888,14 @@ function App() {
 
   const statusPieOption = useMemo(() => ({
     tooltip: { trigger: "item" },
-    legend: { bottom: 0 },
+    color: chartPalette,
+    textStyle: chartTextStyle,
+    legend: { bottom: 0, textStyle: chartTextStyle },
     series: [
       {
         type: "pie",
         radius: ["45%", "72%"],
-        itemStyle: { borderRadius: 8, borderColor: "#fff", borderWidth: 2 },
+        itemStyle: { borderRadius: 8, borderColor: "#FFFFFF", borderWidth: 2 },
         label: { formatter: "{b}: {d}%" },
         data: dashboardStatusOptions.map((status) => ({
           name: status,
@@ -802,18 +911,22 @@ function App() {
       (moduleName) => dashboardVisibleTasks.filter((task) => task.primaryModule === moduleName).length
     );
     return {
+      color: ["#247CFF"],
+      textStyle: chartTextStyle,
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
       grid: { left: 84, right: 20, top: 20, bottom: 20 },
-      xAxis: { type: "value" },
-      yAxis: { type: "category", data: moduleNames },
+      xAxis: { type: "value", axisLabel: chartTextStyle, axisLine: chartAxisLine, splitLine: chartSplitLine },
+      yAxis: { type: "category", data: moduleNames, axisLabel: chartTextStyle, axisLine: chartAxisLine },
       series: [{ type: "bar", data: values, barWidth: 18, itemStyle: { borderRadius: [0, 8, 8, 0] } }]
     };
   }, [dashboardVisibleTasks]);
 
   const priorityBarOption = useMemo(() => ({
+    color: ["#FF7D00"],
+    textStyle: chartTextStyle,
     tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
-    xAxis: { type: "category", data: dashboardPriorityOptions },
-    yAxis: { type: "value" },
+    xAxis: { type: "category", data: dashboardPriorityOptions, axisLabel: chartTextStyle, axisLine: chartAxisLine },
+    yAxis: { type: "value", axisLabel: chartTextStyle, axisLine: chartAxisLine, splitLine: chartSplitLine },
     series: [
       {
         type: "bar",
@@ -836,10 +949,19 @@ function App() {
       values.push(dashboardVisibleTasks.filter((task) => task.createdDate === key).length);
     }
     return {
+      color: ["#247CFF"],
+      textStyle: chartTextStyle,
       tooltip: { trigger: "axis" },
-      xAxis: { type: "category", data: labels },
-      yAxis: { type: "value", minInterval: 1 },
-      series: [{ type: "line", smooth: true, areaStyle: {}, data: values }]
+      xAxis: { type: "category", data: labels, axisLabel: chartTextStyle, axisLine: chartAxisLine },
+      yAxis: { type: "value", minInterval: 1, axisLabel: chartTextStyle, axisLine: chartAxisLine, splitLine: chartSplitLine },
+      series: [{
+        type: "line",
+        smooth: true,
+        lineStyle: { width: 3, color: "#247CFF" },
+        itemStyle: { color: "#165BD2" },
+        areaStyle: { color: "#E8F5FF" },
+        data: values
+      }]
     };
   }, [dashboardVisibleTasks]);
 
@@ -856,17 +978,22 @@ function App() {
       });
     });
     return {
+      textStyle: chartTextStyle,
       tooltip: { position: "top" },
       grid: { top: 24, left: 72, right: 20, bottom: 56 },
-      xAxis: { type: "category", data: xData },
-      yAxis: { type: "category", data: yData },
+      xAxis: { type: "category", data: xData, axisLabel: chartTextStyle, axisLine: chartAxisLine },
+      yAxis: { type: "category", data: yData, axisLabel: chartTextStyle, axisLine: chartAxisLine },
       visualMap: {
         min: 0,
         max: Math.max(1, ...matrix.map((item) => item[2])),
         calculable: false,
         orient: "horizontal",
         left: "center",
-        bottom: 10
+        bottom: 10,
+        textStyle: chartTextStyle,
+        inRange: {
+          color: ["#E8F5FF", "#9ACFFF", "#247CFF", "#165BD2"]
+        }
       },
       series: [{ type: "heatmap", data: matrix, label: { show: true } }]
     };
@@ -1118,12 +1245,29 @@ function App() {
 
   async function handleParse() {
     setIsParsing(true);
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    const parsed = parsePrompt(prompt);
-    setForm(parsed.form);
-    setLlmResult(parsed.analysis);
-    setBanner(`LLM解析完成：已根据自然语言生成结构化任务“${parsed.form.name}”。`);
-    setIsParsing(false);
+    try {
+      let parsed;
+      if (llmConfig.enabled) {
+        parsed = await requestLlmTaskParse(prompt);
+        setLlmRuntimeStatus(`已接入 LLM：${llmConfig.model}`);
+        setBanner(`LLM解析完成：已根据自然语言生成结构化任务“${parsed.form.name}”。`);
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        parsed = parsePrompt(prompt);
+        setLlmRuntimeStatus("未配置 LLM，当前使用本地解析回退");
+        setBanner(`本地解析完成：已根据自然语言生成结构化任务“${parsed.form.name}”。`);
+      }
+      setForm(parsed.form);
+      setLlmResult(parsed.analysis);
+    } catch (error) {
+      const fallback = parsePrompt(prompt);
+      setForm(fallback.form);
+      setLlmResult(fallback.analysis);
+      setLlmRuntimeStatus("LLM 请求失败，已回退到本地解析");
+      setBanner(`LLM 请求失败，已回退本地解析：${error.message}`);
+    } finally {
+      setIsParsing(false);
+    }
   }
 
   function handleCreateTask() {
@@ -1185,9 +1329,20 @@ function App() {
 
   return (
     <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand">自动化巡检 Agent</div>
-        <div className="nav-list">
+      <main className="main-content">
+        <div className="topbar topbar-spotlight">
+          <div className="brand topbar-brand">
+            <img className="brand-mark" src={brandMark} alt="自动化巡检 Agent 标志" />
+            <div>
+              <div className="brand-title">自动化巡检 Agent</div>
+            </div>
+          </div>
+          <div className="topbar-actions">
+            <button className="btn">导入测试用例</button>
+          </div>
+        </div>
+
+        <div className="nav-list page-nav-list">
           {navItems.map((item) => (
             <button
               key={item.key}
@@ -1198,40 +1353,26 @@ function App() {
             </button>
           ))}
         </div>
-      </aside>
 
-      <main className="main-content">
-        <div className="topbar">
-          <div>
-            <div className="title">交互原型 Demo</div>
-            <div className="meta">React 版本：可演示模板应用、自然语言解析、任务创建、筛选和详情查看</div>
-          </div>
-          <div className="topbar-actions">
-            <button className="btn">导入模板</button>
-            <button className="btn primary" onClick={handleCreateTask}>确认并创建任务</button>
-          </div>
-        </div>
-
-        <div className="banner">{banner}</div>
+        {banner ? <div className="banner banner-spotlight">{banner}</div> : null}
 
         {activeTab === "task-center" && (
           <>
-            <section className="card hero-card dark-panel">
+            <section className="card hero-card hero-card-brand dark-panel">
               <div className="section-label">自然语言创建任务</div>
               <textarea
                 value={prompt}
                 onChange={(event) => setPrompt(event.target.value)}
                 placeholder="输入巡检任务描述，例如：每10分钟检查算法单状态..."
               />
+              <div className="meta llm-runtime-note">{llmRuntimeStatus}</div>
               <div className="hero-actions">
                 <button className="btn primary" onClick={handleParse} disabled={isParsing}>
                   {isParsing ? "LLM解析中..." : "解析任务"}
                 </button>
                 <button className="btn" onClick={() => setPrompt("")}>清空输入</button>
               </div>
-            </section>
-
-            <section className="card light-panel">
+              <div className="task-creation-divider" />
               <div className="section-label llm-confirm-title">结构化任务确认</div>
               <div className="form-grid">
                 {formFields.map((field) => (
@@ -1251,26 +1392,28 @@ function App() {
                   </select>
                 </label>
               </div>
+              <div className="hero-submit-row">
+                <button className="btn hero-submit-btn" onClick={handleCreateTask}>确认并创建任务</button>
+              </div>
             </section>
 
             <section className="card light-panel">
-              <div className="section-label">任务模板</div>
+              <div className="section-label llm-confirm-title">任务模板</div>
               <div className="template-grid">
                 {Object.values(templates).map((template) => (
-                  <article className="template-card compact" key={template.id}>
-                    <h3>{template.title}</h3>
-                    <button className="btn" onClick={() => applyTemplate(template.id)}>应用模板</button>
-                  </article>
+                  <button className="template-pill-btn" key={template.id} onClick={() => applyTemplate(template.id)}>
+                    {template.title}
+                  </button>
                 ))}
               </div>
             </section>
 
-            <section className="kpi-zone data-board">
+            <section className="kpi-zone data-board data-board-brand">
               <div className="section-label data-board-title">任务数据面板</div>
               <div className="kpi-grid">
-                <div className="kpi-card"><span>巡检任务数</span><strong>{stats.total}</strong></div>
-                <div className="kpi-card"><span>成功率（24h）</span><strong>{stats.successRate}</strong></div>
-                <div className="kpi-card"><span>P0 异常待处理</span><strong>{stats.alerts}</strong></div>
+                <div className="kpi-card kpi-card--brand"><span>巡检任务数</span><strong>{stats.total}</strong></div>
+                <div className="kpi-card kpi-card--warning"><span>成功率（24h）</span><strong>{stats.successRate}</strong></div>
+                <div className="kpi-card kpi-card--danger"><span>P0 异常待处理</span><strong>{stats.alerts}</strong></div>
               </div>
             </section>
 
@@ -1602,10 +1745,10 @@ function App() {
               </div>
 
               <div className="alerts-kpis">
-                <span>总异常：<strong>{alertStats.total}</strong></span>
-                <span>待处理：<strong>{alertStats.pending}</strong></span>
-                <span>处理中：<strong>{alertStats.processing}</strong></span>
-                <span>已恢复：<strong>{alertStats.recovered}</strong></span>
+                <span className="alerts-kpi-chip alerts-kpi-chip--danger">总异常：<strong>{alertStats.total}</strong></span>
+                <span className="alerts-kpi-chip alerts-kpi-chip--warning">待处理：<strong>{alertStats.pending}</strong></span>
+                <span className="alerts-kpi-chip alerts-kpi-chip--warning">处理中：<strong>{alertStats.processing}</strong></span>
+                <span className="alerts-kpi-chip alerts-kpi-chip--brand">已恢复：<strong>{alertStats.recovered}</strong></span>
               </div>
 
               <div className="table-wrap">
@@ -1689,41 +1832,41 @@ function App() {
             </section>
 
             <section className="kpi-grid dashboard-kpi-grid">
-              <div className="kpi-card"><span>任务总数</span><strong>{dashboardStats.total}</strong></div>
-              <div className="kpi-card"><span>运行中</span><strong>{dashboardStats.running}</strong></div>
-              <div className="kpi-card"><span>运行失败</span><strong>{dashboardStats.failed}</strong></div>
-              <div className="kpi-card"><span>成功率</span><strong>{dashboardStats.successRate}</strong></div>
-              <div className="kpi-card"><span>P0任务数</span><strong>{dashboardStats.p0}</strong></div>
-              <div className="kpi-card"><span>今日新增</span><strong>{dashboardStats.todayCreated}</strong></div>
+              <div className="kpi-card kpi-card--brand"><span>任务总数</span><strong>{dashboardStats.total}</strong></div>
+              <div className="kpi-card kpi-card--brand"><span>运行中</span><strong>{dashboardStats.running}</strong></div>
+              <div className="kpi-card kpi-card--danger"><span>运行失败</span><strong>{dashboardStats.failed}</strong></div>
+              <div className="kpi-card kpi-card--warning"><span>成功率</span><strong>{dashboardStats.successRate}</strong></div>
+              <div className="kpi-card kpi-card--danger"><span>P0任务数</span><strong>{dashboardStats.p0}</strong></div>
+              <div className="kpi-card kpi-card--warning"><span>今日新增</span><strong>{dashboardStats.todayCreated}</strong></div>
             </section>
 
             <section className="dashboard-chart-grid">
-              <div className="card chart-card">
+              <div className="card chart-card chart-card--brand">
                 <div className="section-label">任务状态分布</div>
                 <ReactECharts option={statusPieOption} style={{ height: 280 }} />
               </div>
-              <div className="card chart-card">
+              <div className="card chart-card chart-card--brand">
                 <div className="section-label">模块任务分布</div>
                 <ReactECharts option={moduleBarOption} style={{ height: 280 }} />
               </div>
-              <div className="card chart-card">
+              <div className="card chart-card chart-card--warning">
                 <div className="section-label">优先级分布</div>
                 <ReactECharts option={priorityBarOption} style={{ height: 280 }} />
               </div>
-              <div className="card chart-card">
+              <div className="card chart-card chart-card--brand">
                 <div className="section-label">近7日任务创建趋势</div>
                 <ReactECharts option={trendOption} style={{ height: 280 }} />
               </div>
-              <div className="card chart-card">
+              <div className="card chart-card chart-card--brand">
                 <div className="section-label">模块-状态热力矩阵</div>
                 <ReactECharts option={heatmapOption} style={{ height: 320 }} />
               </div>
-              <div className="card chart-card">
+              <div className="card chart-card chart-card--danger">
                 <div className="section-label">高风险任务Top6</div>
                 <div className="risk-list">
                   {riskTopTasks.length === 0 && <div className="meta">当前筛选条件下暂无数据</div>}
                   {riskTopTasks.map((task, index) => (
-                    <div className="risk-item" key={task.id}>
+                    <div className={`risk-item risk-item--${statusTone[task.runStatus] || "brand"}`} key={task.id}>
                       <div className="risk-index">{index + 1}</div>
                       <div>
                         <div className="task-name">{task.name}</div>

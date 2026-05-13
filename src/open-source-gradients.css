@@ -1,0 +1,17 @@
+:root {
+  /* Astro official gradient: https://astro.build/assets/press/astro-logo-light-gradient.svg */
+  --gradient-astro-dawn: linear-gradient(135deg, #D83333 0%, #F041FF 100%);
+
+  /* Vite official logo colors: https://vite.dev/logo.svg */
+  --gradient-vite-neon: linear-gradient(135deg, #7E14FF 0%, #863BFF 42%, #47BFFF 100%);
+
+  /* Remix official brand colors: https://remix.run/_brand/remix-wordmark-color.svg */
+  --gradient-remix-spectrum:
+    linear-gradient(135deg, #FF5148 0%, #FF65DB 32%, #FFDF5F 64%, #7CE95A 82%, #3EB6FF 100%);
+
+  /* Nuxt design kit colors: https://nuxt.com/design-kit */
+  --gradient-nuxt-night: linear-gradient(135deg, #020420 0%, #00DC82 100%);
+
+  /* Vue official logo colors: https://raw.githubusercontent.com/vuejs/art/master/logo.svg */
+  --gradient-vue-duotone: linear-gradient(135deg, #35495E 0%, #42B883 100%);
+}
