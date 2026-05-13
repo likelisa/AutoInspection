@@ -1231,19 +1231,8 @@ function App() {
               </div>
             </section>
 
-            <section className="card dark-panel">
-              <div className="section-label">结构化任务确认</div>
-              <div className="llm-result">
-                <div className="llm-head">
-                  <strong>LLM 解析结果</strong>
-                  <span className="meta">意图：{llmResult.intent} · 置信度：{llmResult.confidence}</span>
-                </div>
-                <div className="entity-row">
-                  {llmResult.entities.map((entity) => (
-                    <span key={entity} className="entity-chip">{entity}</span>
-                  ))}
-                </div>
-              </div>
+            <section className="card light-panel">
+              <div className="section-label llm-confirm-title">结构化任务确认</div>
               <div className="form-grid">
                 {formFields.map((field) => (
                   <label className="field" key={field.key}>
@@ -1264,7 +1253,7 @@ function App() {
               </div>
             </section>
 
-            <section className="card dark-panel">
+            <section className="card light-panel">
               <div className="section-label">任务模板</div>
               <div className="template-grid">
                 {Object.values(templates).map((template) => (

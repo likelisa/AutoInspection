@@ -208,6 +208,21 @@ textarea {
   color: #152033;
 }
 
+.light-panel {
+  background: #ffffff;
+  border-color: rgba(219, 231, 245, 0.9);
+}
+
+.light-panel .section-label,
+.light-panel .meta,
+.light-panel strong,
+.light-panel h3,
+.light-panel label,
+.light-panel .llm-head,
+.light-panel .field span {
+  color: #000000;
+}
+
 .hero-card {
   background:
     linear-gradient(135deg, rgba(30, 117, 255, 0.08), rgba(0, 191, 214, 0.05)),
@@ -217,7 +232,17 @@ textarea {
 }
 
 .hero-card.dark-panel {
-  background: #1e90ff;
+  background: linear-gradient(180deg, #dfefff 0%, #eaf5ff 100%);
+  border-color: rgba(112, 156, 214, 0.45);
+}
+
+.hero-card.dark-panel .section-label,
+.hero-card.dark-panel strong,
+.hero-card.dark-panel h3,
+.hero-card.dark-panel label,
+.hero-card.dark-panel .llm-head,
+.hero-card.dark-panel .meta {
+  color: #000000;
 }
 
 textarea,
@@ -357,6 +382,11 @@ textarea:focus {
   gap: 10px;
   margin-bottom: 8px;
   flex-wrap: wrap;
+}
+
+.llm-confirm-title {
+  font-size: 16px;
+  font-weight: 700;
 }
 
 .entity-row {
@@ -539,6 +569,7 @@ textarea:focus {
 
 .table-meta {
   margin-bottom: 10px;
+  color: #000000;
 }
 
 .th-filter {
